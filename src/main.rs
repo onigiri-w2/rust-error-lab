@@ -38,32 +38,44 @@ enum Commands {
 }
 
 fn main() {
+    if let Err(e) = run() {
+        eprintln!("Error: {e:?}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<(), anyhow::Error> {
     let cli = Cli::parse();
     let repo = FileRepository::new(cli.file);
 
     match cli.command {
         Commands::Add { title } => {
             let usecase = AddTodoUseCase::new(&repo);
-            usecase.execute(title);
+            usecase.execute(title)?;
+            println!("追加しました");
         }
         Commands::List => {
             let usecase = ListTodoUseCase::new(&repo);
-            usecase.execute().todos().iter().for_each(|todo| {
+            let list = usecase.execute()?;
+            for todo in list.todos() {
                 println!(
                     "[{}] {} - {}",
                     if todo.is_completed() { "x" } else { " " },
                     todo.id().value(),
                     todo.title().value()
                 );
-            });
+            }
         }
         Commands::Complete { id } => {
             let usecase = CompleteTodoUseCase::new(&repo);
-            usecase.execute(id);
+            usecase.execute(id)?;
+            println!("完了にしました");
         }
         Commands::Rename { id, title } => {
             let usecase = usecase::RenameTodoUseCase::new(&repo);
-            usecase.execute(id, title);
+            usecase.execute(id, title)?;
+            println!("タイトルを変更しました");
         }
     }
+    Ok(())
 }

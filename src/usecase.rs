@@ -1,3 +1,5 @@
+use anyhow::Context;
+
 use crate::model::{Todo, TodoId, TodoList, TodoTitle};
 use crate::repo::TodoListRepository;
 
@@ -9,13 +11,14 @@ impl<'a, R: TodoListRepository> AddTodoUseCase<'a, R> {
         AddTodoUseCase { repo }
     }
 
-    pub fn execute(&self, title: String) {
-        let mut list = self.repo.find();
+    pub fn execute(&self, title: String) -> Result<(), anyhow::Error> {
+        let mut list = self.repo.find().context("failed to load todo list")?;
         let id = TodoId::new();
-        let title = TodoTitle::new(title);
+        let title = TodoTitle::new(title).context("invalid title")?;
         let todo = Todo::new(id, title);
-        list.add_todo(todo);
-        self.repo.save(&list);
+        list.add_todo(todo).context("failed to add todo to list")?;
+        self.repo.save(&list).context("failed to save todo list")?;
+        Ok(())
     }
 }
 
@@ -27,9 +30,9 @@ impl<'a, R: TodoListRepository> ListTodoUseCase<'a, R> {
         ListTodoUseCase { repo }
     }
 
-    pub fn execute(&self) -> TodoList {
-        let list = self.repo.find();
-        list
+    pub fn execute(&self) -> Result<TodoList, anyhow::Error> {
+        let list = self.repo.find().context("failed to load todo list")?;
+        Ok(list)
     }
 }
 
@@ -40,15 +43,19 @@ impl<'a, R: TodoListRepository> CompleteTodoUseCase<'a, R> {
     pub fn new(repo: &'a R) -> Self {
         CompleteTodoUseCase { repo }
     }
-    pub fn execute(&self, id: String) {
-        let mut list = self.repo.find();
-        let id = TodoId::reconstruct(id);
+    pub fn execute(&self, id: String) -> Result<(), anyhow::Error> {
+        let mut list = self.repo.find().context("failed to load todo list")?;
+        let id = TodoId::reconstruct(id).context("invalid id")?;
         let todo = list
             .find_by_id(&id)
-            .expect(&format!("todo not found: {}", id.value()));
-        let new_todo = todo.mark_completed();
-        list.save_todo(new_todo);
-        self.repo.save(&list);
+            .ok_or_else(|| anyhow::anyhow!("todo not found: {}", id.value()))?;
+        let new_todo = todo
+            .mark_completed()
+            .context("failed to mark todo as completed")?;
+        list.save_todo(new_todo)
+            .context("failed to update todo in list")?;
+        self.repo.save(&list)?;
+        Ok(())
     }
 }
 
@@ -59,15 +66,17 @@ impl<'a, R: TodoListRepository> RenameTodoUseCase<'a, R> {
     pub fn new(repo: &'a R) -> Self {
         RenameTodoUseCase { repo }
     }
-    pub fn execute(&self, id: String, new_title: String) {
-        let mut list = self.repo.find();
-        let id = TodoId::reconstruct(id);
+    pub fn execute(&self, id: String, new_title: String) -> Result<(), anyhow::Error> {
+        let mut list = self.repo.find().context("failed to load todo list")?;
+        let id = TodoId::reconstruct(id).context("invalid id")?;
         let todo = list
             .find_by_id(&id)
-            .expect(&format!("todo not found: {}", id.value()));
-        let new_title = TodoTitle::new(new_title);
+            .ok_or_else(|| anyhow::anyhow!("todo not found: {}", id.value()))?;
+        let new_title = TodoTitle::new(new_title).context("invalid title")?;
         let new_todo = todo.rename(new_title);
-        list.save_todo(new_todo);
-        self.repo.save(&list);
+        list.save_todo(new_todo)
+            .context("failed to update todo in list")?;
+        self.repo.save(&list).context("failed to save todo list")?;
+        Ok(())
     }
 }

@@ -1,3 +1,4 @@
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use std::{io, path::PathBuf};
 
@@ -31,52 +32,61 @@ impl FileRepository {
         FileRepository { path }
     }
 
-    fn read_file(&self) -> Option<String> {
+    fn read_file(&self) -> Result<Option<String>, anyhow::Error> {
         match std::fs::read_to_string(&self.path) {
-            Ok(content) => Some(content),
-            Err(e) => match e.kind() {
-                io::ErrorKind::NotFound => None,
-                _ => panic!("read file: {}", e),
-            },
+            Ok(content) => Ok(Some(content)),
+            Err(e) => {
+                match e.kind() {
+                    io::ErrorKind::NotFound => Ok(None),
+                    _ => Err(anyhow::anyhow!(e)
+                        .context(format!("failed to read {}", self.path.display()))),
+                }
+            }
         }
     }
 
-    fn parse_json(&self, content: &str) -> Vec<TodoRaw> {
-        serde_json::from_str(content).unwrap_or_else(|e| panic!("deserialize JSON: {}", e))
+    fn parse_json(&self, content: &str) -> Result<Vec<TodoRaw>, anyhow::Error> {
+        serde_json::from_str(content)
+            .with_context(|| format!("failed to parse JSON from {}", self.path.display()))
     }
 
-    fn to_domain(&self, raw: Vec<TodoRaw>) -> TodoList {
+    fn to_domain(&self, raw: Vec<TodoRaw>) -> Result<TodoList, anyhow::Error> {
         let todos = raw
             .into_iter()
             .map(Self::raw_to_todo)
-            .collect::<Vec<Todo>>();
+            .collect::<Result<Vec<Todo>, anyhow::Error>>()?;
         TodoList::reconstruct(todos)
+            .with_context(|| "failed to reconstruct TodoList from raw data".to_string())
     }
-    fn raw_to_todo(r: TodoRaw) -> Todo {
-        let id = TodoId::reconstruct(r.id);
-        let title = TodoTitle::new(r.title);
-        Todo::reconstruct(id, title, r.completed)
+    fn raw_to_todo(r: TodoRaw) -> Result<Todo, anyhow::Error> {
+        let id = TodoId::reconstruct(r.id.clone())
+            .with_context(|| format!("invalid ID format: {}", r.id))?;
+        let title = TodoTitle::new(r.title.clone())
+            .with_context(|| format!("invalid title: {}", r.title))?;
+        Ok(Todo::reconstruct(id, title, r.completed))
     }
 
-    fn write_file(&self, content: &str) {
-        std::fs::write(&self.path, content).unwrap_or_else(|e| panic!("write file: {}", e));
+    fn write_file(&self, content: &str) -> Result<(), anyhow::Error> {
+        std::fs::write(&self.path, content)
+            .with_context(|| format!("failed to write to {}", self.path.display()))
     }
 }
 
 impl TodoListRepository for FileRepository {
-    fn find(&self) -> TodoList {
-        let content = match self.read_file() {
+    fn find(&self) -> Result<TodoList, anyhow::Error> {
+        let content = match self.read_file()? {
             Some(c) => c,
-            None => return TodoList::new(),
+            None => return Ok(TodoList::new()),
         };
-        let raw = self.parse_json(&content);
-        let list = self.to_domain(raw);
-        list
+        let raw = self.parse_json(&content)?;
+        let list = self.to_domain(raw)?;
+        Ok(list)
     }
-    fn save(&self, todo_list: &TodoList) {
+    fn save(&self, todo_list: &TodoList) -> Result<(), anyhow::Error> {
         let raw: Vec<TodoRaw> = todo_list.todos().iter().map(TodoRaw::from).collect();
-        let json =
-            serde_json::to_string_pretty(&raw).unwrap_or_else(|e| panic!("serialize JSON: {}", e));
-        self.write_file(&json);
+        let json = serde_json::to_string_pretty(&raw)
+            .with_context(|| "failed to serialize TodoList to JSON".to_string())?;
+        self.write_file(&json)?;
+        Ok(())
     }
 }
