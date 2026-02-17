@@ -1,3 +1,10 @@
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum TodoMarkCmpletedError {
+    #[error("Todo is already completed")]
+    AlreadyCompleted,
+}
 #[derive(Debug)]
 pub struct Todo {
     id: TodoId,
@@ -26,9 +33,9 @@ impl Todo {
             completed,
         }
     }
-    pub fn mark_completed(&self) -> Result<Self, anyhow::Error> {
+    pub fn mark_completed(&self) -> Result<Self, TodoMarkCmpletedError> {
         if self.completed {
-            anyhow::bail!("Todo is already completed");
+            return Err(TodoMarkCmpletedError::AlreadyCompleted);
         }
         Ok(Todo {
             id: self.id.clone(),
@@ -47,6 +54,11 @@ impl Todo {
     }
 }
 
+#[derive(Debug, Error)]
+pub enum TodoIdError {
+    #[error("ID must be exactly 4 characters long")]
+    InvalidLength,
+}
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TodoId {
     id: String,
@@ -57,13 +69,13 @@ impl TodoId {
         let id = uuid::Uuid::new_v4().to_string()[..Self::ID_LENGTH].to_string();
         TodoId { id }
     }
-    pub fn reconstruct(id: String) -> Result<Self, anyhow::Error> {
+    pub fn reconstruct(id: String) -> Result<Self, TodoIdError> {
         Self::validate(&id)?;
         Ok(TodoId { id })
     }
-    fn validate(id: &str) -> Result<(), anyhow::Error> {
+    fn validate(id: &str) -> Result<(), TodoIdError> {
         if id.len() != Self::ID_LENGTH {
-            anyhow::bail!("ID must be exactly {} characters long", Self::ID_LENGTH);
+            return Err(TodoIdError::InvalidLength);
         }
         Ok(())
     }
@@ -73,30 +85,42 @@ impl TodoId {
 }
 
 const MAX_TITLE_LENGTH: usize = 10;
+#[derive(Debug, Error)]
+pub enum TodoTitleError {
+    #[error("Title cannot be empty")]
+    EmptyTitle,
+    #[error("Title cannot be longer than {0} characters")]
+    TooLong(usize),
+}
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TodoTitle {
     title: String,
 }
 impl TodoTitle {
-    pub fn new(title: String) -> Result<Self, anyhow::Error> {
+    pub fn new(title: String) -> Result<Self, TodoTitleError> {
         Self::validate(&title)?;
         Ok(TodoTitle { title })
     }
-    fn validate(title: &str) -> Result<(), anyhow::Error> {
+    fn validate(title: &str) -> Result<(), TodoTitleError> {
         if title.trim().is_empty() {
-            anyhow::bail!("Title cannot be empty");
+            return Err(TodoTitleError::EmptyTitle);
         }
         if title.len() > MAX_TITLE_LENGTH {
-            anyhow::bail!(
-                "Title cannot be longer than {} characters",
-                MAX_TITLE_LENGTH
-            );
+            return Err(TodoTitleError::TooLong(MAX_TITLE_LENGTH));
         }
         Ok(())
     }
     pub fn value(&self) -> &str {
         &self.title
     }
+}
+
+#[derive(Debug, Error)]
+pub enum TodoListError {
+    #[error("Todo with the same ID already exists")]
+    DuplicateId,
+    #[error("Todo with the same title already exists")]
+    DuplicateTitle,
 }
 #[derive(Debug)]
 pub struct TodoList {
@@ -111,7 +135,7 @@ impl TodoList {
         &self.todos
     }
 
-    pub fn add_todo(&mut self, todo: Todo) -> Result<(), anyhow::Error> {
+    pub fn add_todo(&mut self, todo: Todo) -> Result<(), TodoListError> {
         let mut snapshot: Vec<&Todo> = self.todos.iter().collect();
         snapshot.push(&todo);
         Self::check_duplicate(&snapshot)?;
@@ -119,7 +143,7 @@ impl TodoList {
         Ok(())
     }
 
-    pub fn save_todo(&mut self, updated: Todo) -> Result<(), anyhow::Error> {
+    pub fn save_todo(&mut self, updated: Todo) -> Result<(), TodoListError> {
         let mut snapshot: Vec<&Todo> = self.todos.iter().filter(|t| t.id != updated.id).collect();
         snapshot.push(&updated);
         Self::check_duplicate(&snapshot)?;
@@ -135,7 +159,7 @@ impl TodoList {
         self.todos.iter().find(|t| t.id == *id)
     }
 
-    pub fn reconstruct(todos: Vec<Todo>) -> Result<Self, anyhow::Error> {
+    pub fn reconstruct(todos: Vec<Todo>) -> Result<Self, TodoListError> {
         let mut list = TodoList { todos: Vec::new() };
         for todo in todos {
             list.add_todo(todo)?;
@@ -143,15 +167,15 @@ impl TodoList {
         Ok(list)
     }
 
-    fn check_duplicate(todos: &[&Todo]) -> Result<(), anyhow::Error> {
+    fn check_duplicate(todos: &[&Todo]) -> Result<(), TodoListError> {
         let mut seen_ids = std::collections::HashSet::new();
         let mut seen_titles = std::collections::HashSet::new();
         for todo in todos {
             if !seen_ids.insert(&todo.id) {
-                anyhow::bail!("Duplicate ID found: {}", todo.id.value());
+                return Err(TodoListError::DuplicateId);
             }
             if !seen_titles.insert(&todo.title) {
-                anyhow::bail!("Duplicate title found: {}", todo.title.value());
+                return Err(TodoListError::DuplicateTitle);
             }
         }
         Ok(())

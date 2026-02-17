@@ -3,10 +3,13 @@ mod model;
 mod repo;
 mod usecase;
 
+use crate::usecase::{
+    AddTodoError, CompleteTodoError, CompleteTodoUseCase, ListTodoError, ListTodoUseCase,
+};
 use clap::{Parser, Subcommand};
 use infra::FileRepository;
 use std::path::PathBuf;
-use usecase::{AddTodoUseCase, CompleteTodoUseCase, ListTodoUseCase};
+use usecase::AddTodoUseCase;
 
 #[derive(Parser)]
 #[command(name = "todo")]
@@ -39,7 +42,12 @@ enum Commands {
 
 fn main() {
     if let Err(e) = run() {
-        eprintln!("Error: {e:?}");
+        eprintln!("Error: {e}");
+        if e.chain().count() > 1 {
+            for cause in e.chain().skip(1) {
+                eprintln!("  Caused by: {cause}");
+            }
+        }
         std::process::exit(1);
     }
 }
@@ -51,16 +59,27 @@ fn run() -> Result<(), anyhow::Error> {
     match cli.command {
         Commands::Add { title } => {
             let usecase = AddTodoUseCase::new(&repo);
-            usecase.execute(title)?;
+            usecase.execute(title).map_err(|e| match e {
+                AddTodoError::EmptyTitle => anyhow::anyhow!("タイトルは空にできません"),
+                AddTodoError::TooLongTitle(max) => {
+                    anyhow::anyhow!("タイトルは{max}文字以内でなければなりません")
+                }
+                AddTodoError::DuplicateTitle => {
+                    anyhow::anyhow!("同じタイトルのTodoが既に存在しています")
+                }
+                AddTodoError::Unexpected(e) => e.context("予期せぬエラーが発生しました"),
+            })?;
             println!("追加しました");
         }
         Commands::List => {
             let usecase = ListTodoUseCase::new(&repo);
-            let list = usecase.execute()?;
+            let list = usecase.execute().map_err(|e| match e {
+                ListTodoError::Unexpected(e) => e,
+            })?;
             for todo in list.todos() {
+                let status = if todo.is_completed() { "✓" } else { " " };
                 println!(
-                    "[{}] {} - {}",
-                    if todo.is_completed() { "x" } else { " " },
+                    "[{status}] {} - {}",
                     todo.id().value(),
                     todo.title().value()
                 );
@@ -68,12 +87,38 @@ fn run() -> Result<(), anyhow::Error> {
         }
         Commands::Complete { id } => {
             let usecase = CompleteTodoUseCase::new(&repo);
-            usecase.execute(id)?;
-            println!("完了にしました");
+            usecase.execute(id).map_err(|e| match e {
+                CompleteTodoError::NotFound(id) => {
+                    anyhow::anyhow!("指定されたIDのTodoが見つかりません: {id}")
+                }
+                CompleteTodoError::InvalidId => anyhow::anyhow!("無効なID形式です"),
+                CompleteTodoError::AlreadyCompleted => {
+                    anyhow::anyhow!("このTodoは既に完了しています")
+                }
+                CompleteTodoError::Unexpected(e) => e.context("予期せぬエラーが発生しました"),
+            })?;
+            println!("完了しました");
         }
         Commands::Rename { id, title } => {
             let usecase = usecase::RenameTodoUseCase::new(&repo);
-            usecase.execute(id, title)?;
+            usecase.execute(id, title).map_err(|e| match e {
+                usecase::RenameTodoError::NotFound(id) => {
+                    anyhow::anyhow!("指定されたIDのTodoが見つかりません: {id}")
+                }
+                usecase::RenameTodoError::InvalidId => anyhow::anyhow!("無効なID形式です"),
+                usecase::RenameTodoError::EmptyTitle => {
+                    anyhow::anyhow!("タイトルは空にできません")
+                }
+                usecase::RenameTodoError::TooLongTitle(max) => {
+                    anyhow::anyhow!("タイトルは{max}文字以内でなければなりません")
+                }
+                usecase::RenameTodoError::DuplicateTitle => {
+                    anyhow::anyhow!("同じタイトルのTodoが既に存在しています")
+                }
+                usecase::RenameTodoError::Unexpected(e) => {
+                    e.context("予期せぬエラーが発生しました")
+                }
+            })?;
             println!("タイトルを変更しました");
         }
     }

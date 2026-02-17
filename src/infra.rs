@@ -60,9 +60,9 @@ impl FileRepository {
     }
     fn raw_to_todo(r: TodoRaw) -> Result<Todo, anyhow::Error> {
         let id = TodoId::reconstruct(r.id.clone())
-            .with_context(|| format!("invalid ID format: {}", r.id))?;
+            .with_context(|| format!("failed to reconstruct TodoId from '{}'", r.id))?;
         let title = TodoTitle::new(r.title.clone())
-            .with_context(|| format!("invalid title: {}", r.title))?;
+            .with_context(|| format!("failed to reconstruct TodoTitle from '{}'", r.title))?;
         Ok(Todo::reconstruct(id, title, r.completed))
     }
 
